@@ -1,4 +1,4 @@
-const express = require('express');
+global.crypto = require('crypto').webcrypto;const express = require('express');
 const fs = require('fs');
 const QRCode = require('qrcode');
 const {
