@@ -18,6 +18,16 @@ const notes = {};
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
+const settings = {
+  autoview: true,
+  autolike: true,
+  welcome: true,
+  goodbye: true,
+  ai: true,
+  sticker: true,
+  group: true
+};
+
 const METHALI = ['Haraka haraka haina baraka','Pole pole ndio mwendo','Mtaka cha mvunguni sharti ainame','Asiyesikia la mkuu huvunjika guu','Mchagua jembe si mkulima','Bandu bandu humaliza gogo','Haba na haba hujaza kibaba','Maji yakimwagika hayazoleki','Samaki mkunje angali mbichi','Penye nia pana njia'];
 const VITENDAWILI = ['Nyumba yangu haina mlango? Jibu: Yai','Nina miguu minne lakini sitembi? Jibu: Meza','Kinakimbia bila miguu? Jibu: Maji','Mama anazaa, watoto wanacheza? Jibu: Mtende na tende','Kitu gani huwezi kukishika? Jibu: Kivuli'];
 const TRUTH = ['Siri yako kubwa ni ipi?','Umewahi kumpenda nani kimya kimya?','Kosa lako kubwa maishani?','Unaogopa nini zaidi?'];
@@ -41,16 +51,15 @@ async function startBot() {
   }
   sock.ev.on('creds.update', saveCreds);
 
-  // AUTO VIEW + AUTO LIKE STATUS
   sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const m of messages) {
       if (m.key.remoteJid === 'status@broadcast' && !m.key.fromMe) {
         try {
-          await sock.readMessages([m.key]);
-          await sock.sendMessage('status@broadcast',
+          if (settings.autoview) await sock.readMessages([m.key]);
+          if (settings.autolike) await sock.sendMessage('status@broadcast',
             { react: { text: '❤️', key: m.key } },
             { statusJidList: [m.key.participant] });
-          console.log('Status imeonwa na ku-like:', m.key.participant);
+          console.log('Status:', m.key.participant);
         } catch (e) { console.log('Status:', e.message); }
       }
     }
@@ -61,23 +70,24 @@ async function startBot() {
     if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) startBot();
   });
   sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
-    if (action === 'add') for (const p of participants)
+    if (action === 'add' && settings.welcome) for (const p of participants)
       await sock.sendMessage(id, { text: `Karibu @${p.split('@')[0]}! Andika .menu`, mentions: [p] });
-    if (action === 'remove') for (const p of participants)
+    if (action === 'remove' && settings.goodbye) for (const p of participants)
       await sock.sendMessage(id, { text: `Kwaheri @${p.split('@')[0]}`, mentions: [p] });
   });
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
-    if (!msg.message || msg.key.fromMe) return;
+    if (!msg.message) return;
     const from = msg.key.remoteJid;
     if (from === 'status@broadcast') return;
     const isGroup = from.endsWith('@g.us');
-    const sender = msg.key.participant || from;
+    const isOwner = msg.key.fromMe;
+    const sender = msg.key.participant || (isOwner ? sock.user.id : from);
     const text = (msg.message.conversation || msg.message.extendedTextMessage?.text ||
       msg.message.imageMessage?.caption || '').trim();
     if (!text.startsWith('.')) {
-      if (isGroup && antilink.has(from) && /(https?:\/\/|www\.|chat\.whatsapp\.com)/i.test(text)) {
+      if (!isOwner && isGroup && antilink.has(from) && /(https?:\/\/|www\.|chat\.whatsapp\.com)/i.test(text)) {
         try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
       }
       return;
@@ -91,6 +101,18 @@ async function startBot() {
 
     try {
       switch (cmd) {
+        case 'settings': return reply(
+          '*SETTINGS ZA GHOST-MD*\n\n' +
+          Object.entries(settings).map(([k,v]) => `${k}: ${v ? 'ON ✅' : 'OFF ❌'}`).join('\n') +
+          '\n\nKubadili: .set autolike off');
+        case 'set': {
+          if (!isOwner) return reply('Owner tu anaweza kubadili settings');
+          const [key, val] = args.toLowerCase().split(' ');
+          if (!(key in settings) || !['on','off'].includes(val))
+            return reply('Mfano: .set autolike off\nMajina: ' + Object.keys(settings).join(', '));
+          settings[key] = val === 'on';
+          return reply(`${key} sasa ni ${val.toUpperCase()}`);
+        }
         case 'ping': return reply('Pong! GHOST-MD iko hai');
         case 'alive': return reply('Niko hai na ninafanya kazi');
         case 'hi': case 'hello': return reply('Habari! Andika .menu');
@@ -102,9 +124,10 @@ async function startBot() {
         case 'date': return reply(new Date().toLocaleDateString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
         case 'day': return reply(new Date().toLocaleDateString('sw-TZ',{weekday:'long',timeZone:'Africa/Dar_es_Salaam'}));
         case 'year': return reply(new Date().getFullYear());
-        case 'botinfo': return reply('GHOST-MD v3 | Amri 112 | Auto status ON');
+        case 'botinfo': return reply('GHOST-MD | Amri 114 | Self-mode ON');
 
         case 'ai': case 'gpt': case 'ask': {
+          if (!settings.ai) return reply('AI imezimwa na owner');
           if (!args) return reply('Mfano: .ai Tanzania iko wapi?');
           const { data } = await axios.get('https://text.pollinations.ai/' + encodeURIComponent(args + ' (jibu kwa Kiswahili)'));
           return reply(String(data).slice(0,3000));
@@ -114,6 +137,7 @@ async function startBot() {
           return sock.sendMessage(from,{image:{url:'https://image.pollinations.ai/prompt/'+encodeURIComponent(args)},caption:args},{quoted:msg});
         }
         case 'sticker': case 's': {
+          if (!settings.sticker) return reply('Sticker imezimwa na owner');
           const q = msg.message.extendedTextMessage?.contextInfo?.quotedMessage;
           const target = q ? { message: q } : msg;
           if (!target.message.imageMessage) return reply('Tuma picha na caption .sticker');
@@ -240,6 +264,7 @@ async function startBot() {
         case 'link': return reply('https://wa.me/'+(process.env.PHONE_NUMBER||''));
 
         case 'tagall': case 'hidetag': {
+          if (!settings.group) return reply('Amri za group zimezimwa');
           if (!isGroup) return reply('Group tu');
           const meta=await sock.groupMetadata(from);
           const mentions=meta.participants.map(p=>p.id);
@@ -275,7 +300,7 @@ async function startBot() {
         case 'setname': await sock.groupUpdateSubject(from,args); return reply('Jina limebadilishwa');
         case 'setdesc': await sock.groupUpdateDescription(from,args); return reply('Maelezo yamebadilishwa');
 
-        case 'me': return reply('Namba yako: '+sender.split('@')[0]);
+        case 'me': return reply('Namba yako: '+sender.split('@')[0].split(':')[0]);
         case 'jid': return reply(from);
         case 'echo': return reply(args);
         case 'shout': return reply(args.toUpperCase()+'!!!');
@@ -288,8 +313,9 @@ async function startBot() {
   });
 }
 
-const MENU = `*GHOST-MD - AMRI 112*
-Auto view + auto like status: ON
+const MENU = `*GHOST-MD - AMRI 114*
+.settings - Kuona mipangilio
+.set autolike off - Kuzima kitu
 
 *JUMLA:* .ping .alive .hi .menu .owner .runtime .speed .time .date .day .year .botinfo
 *AI/MEDIA:* .ai .imagine .sticker .qr .tts .wallpaper .photo .cat .dog
