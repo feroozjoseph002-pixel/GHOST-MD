@@ -9,9 +9,9 @@ const {
   Browsers
 } = require('@whiskeysockets/baileys');
 
-const settings = JSON.parse(fs.readFileSync('./settings.json', 'utf8'));
+let settings = {};
+try { settings = JSON.parse(fs.readFileSync('./settings.json', 'utf8')); } catch {}
 const prefix = settings.prefix || '.';
-const ownerNumber = settings.ownerNumber || '';
 
 const app = express();
 app.use(express.json());
