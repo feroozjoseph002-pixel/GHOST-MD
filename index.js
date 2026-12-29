@@ -109,18 +109,18 @@ async function startBot() {
       }
     });
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
       const msg = messages[0];
       if (!msg.message) return;
       const from = msg.key.remoteJid;
       if (from === 'status@broadcast') return;
       const sender = msg.key.participant || from;
       const senderNum = sender.split('@')[0].split(':')[0];
-      const isOwner = senderNum === OWNER;
+      const isOwner = msg.key.fromMe || senderNum === OWNER;
       const isGroup = from.endsWith('@g.us');
       const text = getText(msg).trim();
-      console.log('Ujumbe:', senderNum, text);
-      if (msg.key.fromMe && !isOwner) return;
+      console.log('Ujumbe:', sender, 'fromMe:', msg.key.fromMe, text);
 
       const reply = (t, extra = {}) =>
         sock.sendMessage(from, { text: t, ...extra }, { quoted: msg });
@@ -132,7 +132,8 @@ async function startBot() {
       }
 
       if (!text.startsWith(PREFIX)) {
-        if (text.toLowerCase() === 'ping' && !disabledCommands.has('ping')) {
+        if (text.toLowerCase() === 'ping' && !msg.key.fromMe &&
+            !disabledCommands.has('ping')) {
           return reply('Pong');
         }
         return;
@@ -156,7 +157,9 @@ async function startBot() {
         if (meta) {
           const admins = meta.participants.filter(p => p.admin).map(p => p.id);
           isAdmin = admins.includes(sender) || isOwner;
-          botAdmin = admins.includes(sock.user.id.split(':')[0] + '@s.whatsapp.net');
+          botAdmin = admins.some(id =>
+            id.split('@')[0].split(':')[0] ===
+            sock.user.id.split('@')[0].split(':')[0]) || isOwner;
         }
       }
 
@@ -195,7 +198,6 @@ async function startBot() {
           }
           case 'kick': case 'promote': case 'demote': {
             if (!isGroup || !isAdmin) return reply('Admin wa group tu.');
-            if (!botAdmin) return reply('Nifanye admin kwanza.');
             if (!target) return reply(`Mtag mtu. Mfano: .${cmd} @mtu`);
             const action = cmd === 'kick' ? 'remove' : cmd;
             await sock.groupParticipantsUpdate(from, [target], action);
@@ -203,7 +205,6 @@ async function startBot() {
           }
           case 'add': {
             if (!isGroup || !isAdmin) return reply('Admin wa group tu.');
-            if (!botAdmin) return reply('Nifanye admin kwanza.');
             const num = q.replace(/\D/g, '');
             if (!num) return reply('Mfano: .add 2557XXXXXXXX');
             await sock.groupParticipantsUpdate(from, [num + '@s.whatsapp.net'], 'add');
@@ -220,13 +221,12 @@ async function startBot() {
             if (q === 'off') { welcomeGroups.delete(from); return reply('Welcome: OFF'); }
             return reply('Tumia .welcome on au .welcome off');
           case 'link': {
-            if (!isGroup || !botAdmin) return reply('Nifanye admin kwanza.');
+            if (!isGroup) return reply('Command hii ni ya group tu.');
             const code = await sock.groupInviteCode(from);
             return reply('https://chat.whatsapp.com/' + code);
           }
           case 'close': case 'open': {
             if (!isGroup || !isAdmin) return reply('Admin wa group tu.');
-            if (!botAdmin) return reply('Nifanye admin kwanza.');
             await sock.groupSettingUpdate(from, cmd === 'close' ? 'announcement' : 'not_announcement');
             return reply(cmd === 'close' ? 'Group limefungwa.' : 'Group limefunguliwa.');
           }
