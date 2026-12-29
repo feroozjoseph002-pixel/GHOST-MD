@@ -161,6 +161,10 @@ const MENU = `*GHOST-MD - AMRI 114*
 *GROUP:* .tagall .hidetag .antilink .groupinfo .members .admins .grouplink .kick .promote .demote .addmember .setname .setdesc
 *ZINGINE:* .me .jid .echo .shout .clap .loveletter`;
 
+// Baileys retries undecryptable messages in the background without catching errors
+// (e.g. "bad-request"). Log them so one failed retry doesn't kill the bot.
+process.on('unhandledRejection', err => console.error('Unhandled rejection:', err?.stack || err));
+
 app.listen(process.env.PORT || 3000);
 
 async function startBot() {
