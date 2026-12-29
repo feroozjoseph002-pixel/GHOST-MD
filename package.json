@@ -1,14 +1,14 @@
 {
   "name": "ghost-md",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "main": "index.js",
   "type": "commonjs",
-  "scripts": {
-    "start": "node index.js"
-  },
+  "scripts": { "start": "node index.js" },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.18",
     "express": "^4.19.2",
-    "pino": "^9.0.0"
+    "pino": "^9.0.0",
+    "axios": "^1.7.0",
+    "sharp": "^0.33.0"
   }
 }
