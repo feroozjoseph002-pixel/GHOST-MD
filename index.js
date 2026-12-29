@@ -1,70 +1,295 @@
 const express = require('express');
 const pino = require('pino');
+const axios = require('axios');
+const sharp = require('sharp');
+const crypto = require('crypto');
 const {
-  default: makeWASocket,
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion
+  default: makeWASocket, useMultiFileAuthState,
+  DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage
 } = require('@whiskeysockets/baileys');
 
 const app = express();
 app.get('/', (req, res) => res.send('GHOST-MD iko hai'));
-app.listen(process.env.PORT || 3000, () => console.log('Server imewaka'));
+app.listen(process.env.PORT || 3000);
+
+const startTime = Date.now();
+const antilink = new Set();
+const notes = {};
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+const METHALI = ['Haraka haraka haina baraka','Pole pole ndio mwendo','Mtaka cha mvunguni sharti ainame','Asiyesikia la mkuu huvunjika guu','Mchagua jembe si mkulima','Bandu bandu humaliza gogo','Haba na haba hujaza kibaba','Maji yakimwagika hayazoleki','Samaki mkunje angali mbichi','Penye nia pana njia'];
+const VITENDAWILI = ['Nyumba yangu haina mlango? Jibu: Yai','Nina miguu minne lakini sitembi? Jibu: Meza','Kinakimbia bila miguu? Jibu: Maji','Mama anazaa, watoto wanacheza? Jibu: Mtende na tende','Kitu gani huwezi kukishika? Jibu: Kivuli'];
+const TRUTH = ['Siri yako kubwa ni ipi?','Umewahi kumpenda nani kimya kimya?','Kosa lako kubwa maishani?','Unaogopa nini zaidi?'];
+const DARE = ['Imba wimbo kwa sauti kubwa','Tuma selfie ya kuchekesha','Cheza kwa dakika moja','Mpigie rafiki umwambie unampenda'];
+const SIFA = ['Wewe ni mtu wa thamani sana','Tabasamu lako linaweza kuokoa siku ya mtu','Una akili na moyo mzuri','Dunia ni bora kwa sababu upo'];
+const MAJINA = ['Simba','Chui','Tembo','Nyota','Mwezi','Jua','Bahari','Mlima','Radi','Taji'];
+const STATUS = ['Kimya changu si udhaifu','Nafanya kazi kimya, mafanikio yapige kelele','Mungu mbele, mengine baadaye','Sishindani na mtu, nashindana na jana yangu','Pole pole tutafika'];
+const CAPTION = ['Siku nyingine, baraka nyingine','Furaha ni chaguo','Mungu ni mwema kila wakati','Tunapanda, hatushuki'];
+const BIO = ['Mtu wa Mungu | Mpenda amani','Natafuta mafanikio, si kelele','GHOST-MD user','Kuishi ni kupambana'];
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth');
   const { version } = await fetchLatestBaileysVersion();
+  const sock = makeWASocket({ version, auth: state, logger: pino({ level: 'silent' }), printQRInTerminal: false });
 
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    logger: pino({ level: 'silent' }),
-    printQRInTerminal: false
-  });
-
-  if (!sock.authState.creds.registered) {
-    const phone = process.env.PHONE_NUMBER;
-    if (phone) {
-      setTimeout(async () => {
-        try {
-          const code = await sock.requestPairingCode(phone);
-          console.log('PAIRING CODE YAKO:', code);
-        } catch (e) {
-          console.log('Pairing imeshindikana:', e.message);
-        }
-      }, 3000);
-    } else {
-      console.log('Weka PHONE_NUMBER kwenye Railway Variables');
-    }
+  if (!sock.authState.creds.registered && process.env.PHONE_NUMBER) {
+    setTimeout(async () => {
+      try { console.log('PAIRING CODE YAKO:', await sock.requestPairingCode(process.env.PHONE_NUMBER)); }
+      catch (e) { console.log('Pairing:', e.message); }
+    }, 3000);
   }
-
   sock.ev.on('creds.update', saveCreds);
-
-  sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect } = update;
+  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection === 'open') console.log('BOT IMEUNGANIKA NA WHATSAPP');
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) startBot();
-      else console.log('Umetolewa, futa auth uanze upya');
-    }
+    if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) startBot();
+  });
+  sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
+    if (action === 'add') for (const p of participants)
+      await sock.sendMessage(id, { text: `Karibu @${p.split('@')[0]}! Andika .menu`, mentions: [p] });
+    if (action === 'remove') for (const p of participants)
+      await sock.sendMessage(id, { text: `Kwaheri @${p.split('@')[0]}`, mentions: [p] });
   });
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
     const from = msg.key.remoteJid;
-    const text = (msg.message.conversation ||
-      msg.message.extendedTextMessage?.text || '').trim().toLowerCase();
-
-    if (text === '.ping') {
-      await sock.sendMessage(from, { text: 'Pong! GHOST-MD iko hai' });
-    } else if (text === '.menu') {
-      await sock.sendMessage(from, { text: '*GHOST-MD*\n\n.ping - Jaribu bot\n.menu - Orodha hii\n.hi - Salamu' });
-    } else if (text === '.hi') {
-      await sock.sendMessage(from, { text: 'Habari! Mimi ni GHOST-MD' });
+    const isGroup = from.endsWith('@g.us');
+    const sender = msg.key.participant || from;
+    const text = (msg.message.conversation || msg.message.extendedTextMessage?.text ||
+      msg.message.imageMessage?.caption || '').trim();
+    if (!text.startsWith('.')) {
+      if (isGroup && antilink.has(from) && /(https?:\/\/|www\.|chat\.whatsapp\.com)/i.test(text)) {
+        try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
+      }
+      return;
     }
+    const parts = text.slice(1).split(' ');
+    const cmd = parts[0].toLowerCase();
+    const args = parts.slice(1).join(' ');
+    const nums = args.split(/[\s,]+/).map(Number).filter(n => !isNaN(n));
+    const reply = (t, extra = {}) => sock.sendMessage(from, { text: String(t), ...extra }, { quoted: msg });
+    const mentioned = msg.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
+
+    try {
+      switch (cmd) {
+        // JUMLA 1-12
+        case 'ping': return reply('Pong! GHOST-MD iko hai');
+        case 'alive': return reply('Niko hai na ninafanya kazi');
+        case 'hi': case 'hello': return reply('Habari! Andika .menu');
+        case 'menu': case 'help': return reply(MENU);
+        case 'owner': return reply('Mmiliki: GHOST-MD Owner');
+        case 'runtime': return reply('Imewaka kwa dakika ' + Math.floor((Date.now()-startTime)/60000));
+        case 'speed': { const t=Date.now(); await reply('Inapima...'); return reply((Date.now()-t)+'ms'); }
+        case 'time': return reply(new Date().toLocaleTimeString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
+        case 'date': return reply(new Date().toLocaleDateString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
+        case 'day': return reply(new Date().toLocaleDateString('sw-TZ',{weekday:'long',timeZone:'Africa/Dar_es_Salaam'}));
+        case 'year': return reply(new Date().getFullYear());
+        case 'botinfo': return reply('GHOST-MD v3 | Amri 112 | Railway');
+
+        // AI NA MEDIA 13-22
+        case 'ai': case 'gpt': case 'ask': {
+          if (!args) return reply('Mfano: .ai Tanzania iko wapi?');
+          const { data } = await axios.get('https://text.pollinations.ai/' + encodeURIComponent(args + ' (jibu kwa Kiswahili)'));
+          return reply(String(data).slice(0,3000));
+        }
+        case 'imagine': case 'img': {
+          if (!args) return reply('Mfano: .imagine simba msituni');
+          return sock.sendMessage(from,{image:{url:'https://image.pollinations.ai/prompt/'+encodeURIComponent(args)},caption:args},{quoted:msg});
+        }
+        case 'sticker': case 's': {
+          const q = msg.message.extendedTextMessage?.contextInfo?.quotedMessage;
+          const target = q ? { message: q } : msg;
+          if (!target.message.imageMessage) return reply('Tuma picha na caption .sticker');
+          const buf = await downloadMediaMessage(target,'buffer',{});
+          const webp = await sharp(buf).resize(512,512,{fit:'contain',background:{r:0,g:0,b:0,alpha:0}}).webp().toBuffer();
+          return sock.sendMessage(from,{sticker:webp},{quoted:msg});
+        }
+        case 'qr': {
+          if (!args) return reply('Mfano: .qr Habari');
+          return sock.sendMessage(from,{image:{url:'https://api.qrserver.com/v1/create-qr-code/?size=512x512&data='+encodeURIComponent(args)}},{quoted:msg});
+        }
+        case 'tts': {
+          if (!args) return reply('Mfano: .tts Habari yako');
+          return sock.sendMessage(from,{audio:{url:'https://translate.google.com/translate_tts?ie=UTF-8&tl=sw&client=tw-ob&q='+encodeURIComponent(args)},mimetype:'audio/mpeg',ptt:true},{quoted:msg});
+        }
+        case 'wallpaper': return sock.sendMessage(from,{image:{url:'https://picsum.photos/1080/1920'},caption:'Wallpaper yako'},{quoted:msg});
+        case 'photo': return sock.sendMessage(from,{image:{url:'https://picsum.photos/800'},caption:'Picha ya bahati'},{quoted:msg});
+        case 'cat': return sock.sendMessage(from,{image:{url:'https://cataas.com/cat'},caption:'Paka'},{quoted:msg});
+        case 'dog': {
+          const {data}=await axios.get('https://dog.ceo/api/breeds/image/random');
+          return sock.sendMessage(from,{image:{url:data.message},caption:'Mbwa'},{quoted:msg});
+        }
+
+        // BURUDANI 23-42
+        case 'joke': { const {data}=await axios.get('https://v2.jokeapi.dev/joke/Any?type=single'); return reply(data.joke); }
+        case 'quote': { const {data}=await axios.get('https://api.quotable.io/random'); return reply(`"${data.content}" - ${data.author}`); }
+        case 'fact': { const {data}=await axios.get('https://uselessfacts.jsph.pl/api/v2/facts/random'); return reply(data.text); }
+        case 'advice': { const {data}=await axios.get('https://api.adviceslip.com/advice'); return reply(data.slip.advice); }
+        case 'methali': return reply(pick(METHALI));
+        case 'kitendawili': case 'riddle': return reply(pick(VITENDAWILI));
+        case 'truth': return reply(pick(TRUTH));
+        case 'dare': return reply(pick(DARE));
+        case 'sifa': case 'compliment': return reply(pick(SIFA));
+        case 'status': return reply(pick(STATUS));
+        case 'caption': return reply(pick(CAPTION));
+        case 'bio': return reply(pick(BIO));
+        case 'jina': case 'name': return reply('Jina lako la utani: ' + pick(MAJINA) + ' ' + pick(MAJINA));
+        case 'dice': return reply('🎲 ' + rand(1,6));
+        case 'coin': return reply(Math.random()<0.5 ? 'Kichwa' : 'Mkia');
+        case 'random': return reply(rand(1, nums[0] || 100));
+        case 'pick': case 'choose': {
+          const o=args.split(',').map(s=>s.trim()).filter(Boolean);
+          return reply(o.length ? 'Nachagua: '+pick(o) : 'Mfano: .pick chai, kahawa, soda');
+        }
+        case 'rate': return reply((args||'Wewe') + ': ' + rand(1,100) + '/100');
+        case 'love': case 'ship': return reply('Upendo: ' + rand(1,100) + '% ❤️');
+        case 'bible': { const {data}=await axios.get('https://bible-api.com/?random=verse'); return reply(data.text + '\n' + data.reference); }
+
+        // HESABU 43-62
+        case 'calc': {
+          if (!/^[\d+\-*/(). %]+$/.test(args)) return reply('Mfano: .calc 5*5');
+          return reply(args + ' = ' + Function('return ('+args+')')());
+        }
+        case 'add': return reply(nums.reduce((a,b)=>a+b,0));
+        case 'sub': return reply(nums.reduce((a,b)=>a-b));
+        case 'mul': return reply(nums.reduce((a,b)=>a*b,1));
+        case 'div': return reply(nums[0]/nums[1]);
+        case 'sqrt': return reply(Math.sqrt(nums[0]));
+        case 'square': return reply(nums[0]**2);
+        case 'cube': return reply(nums[0]**3);
+        case 'pow': return reply(nums[0]**nums[1]);
+        case 'percent': return reply((nums[0]/100)*nums[1]);
+        case 'factorial': { let r=1; for(let i=2;i<=nums[0];i++)r*=i; return reply(r); }
+        case 'prime': { const n=nums[0]; let p=n>1; for(let i=2;i*i<=n;i++) if(n%i===0)p=false; return reply(n+(p?' ni prime':' si prime')); }
+        case 'even': return reply(nums[0]%2===0?'Ni shufwa (even)':'Ni witiri (odd)');
+        case 'fib': { let a=0,b=1; for(let i=0;i<nums[0];i++){[a,b]=[b,a+b];} return reply(a); }
+        case 'avg': return reply(nums.reduce((a,b)=>a+b,0)/nums.length);
+        case 'max': return reply(Math.max(...nums));
+        case 'min': return reply(Math.min(...nums));
+        case 'round': return reply(Math.round(nums[0]));
+        case 'abs': return reply(Math.abs(nums[0]));
+        case 'table': return reply(Array.from({length:10},(_,i)=>`${nums[0]} x ${i+1} = ${nums[0]*(i+1)}`).join('\n'));
+
+        // MANENO 63-82
+        case 'upper': return reply(args.toUpperCase());
+        case 'lower': return reply(args.toLowerCase());
+        case 'reverse': return reply(args.split('').reverse().join(''));
+        case 'title': return reply(args.replace(/\b\w/g,c=>c.toUpperCase()));
+        case 'count': return reply('Herufi: '+args.length);
+        case 'words': return reply('Maneno: '+(args?args.split(/\s+/).length:0));
+        case 'repeat': { const n=parseInt(parts[1])||3; return reply(parts.slice(2).join(' ').repeat(Math.min(n,20))); }
+        case 'nospace': return reply(args.replace(/\s/g,''));
+        case 'vowels': return reply((args.match(/[aeiou]/gi)||[]).length + ' irabu');
+        case 'palindrome': { const s=args.toLowerCase().replace(/\W/g,''); return reply(s===s.split('').reverse().join('')?'Ndiyo, palindrome':'Hapana'); }
+        case 'acronym': return reply(args.split(/\s+/).map(w=>w[0]).join('').toUpperCase());
+        case 'slug': return reply(args.toLowerCase().replace(/\s+/g,'-'));
+        case 'hashtag': return reply('#'+args.replace(/\s/g,''));
+        case 'mock': return reply(args.split('').map((c,i)=>i%2?c.toUpperCase():c.toLowerCase()).join(''));
+        case 'leet': return reply(args.replace(/a/gi,'4').replace(/e/gi,'3').replace(/i/gi,'1').replace(/o/gi,'0'));
+        case 'binary': return reply(args.split('').map(c=>c.charCodeAt(0).toString(2)).join(' '));
+        case 'base64': return reply(Buffer.from(args).toString('base64'));
+        case 'decode64': return reply(Buffer.from(args,'base64').toString());
+        case 'password': return reply(crypto.randomBytes(8).toString('hex'));
+        case 'uuid': return reply(crypto.randomUUID());
+
+        // TAARIFA 83-94
+        case 'weather': {
+          const {data}=await axios.get('https://wttr.in/'+encodeURIComponent(args||'Mwanza')+'?format=3');
+          return reply(data);
+        }
+        case 'define': {
+          const {data}=await axios.get('https://api.dictionaryapi.dev/api/v2/entries/en/'+encodeURIComponent(args));
+          return reply(args+': '+data[0].meanings[0].definitions[0].definition);
+        }
+        case 'translate': case 'tr': {
+          const {data}=await axios.get('https://api.mymemory.translated.net/get?q='+encodeURIComponent(args)+'&langpair=en|sw');
+          return reply(data.responseData.translatedText);
+        }
+        case 'currency': {
+          const {data}=await axios.get('https://open.er-api.com/v6/latest/USD');
+          return reply('1 USD = '+Math.round(data.rates.TZS)+' TZS');
+        }
+        case 'country': {
+          const {data}=await axios.get('https://restcountries.com/v3.1/name/'+encodeURIComponent(args||'Tanzania'));
+          const c=data[0]; return reply(`${c.name.common}\nMji mkuu: ${c.capital}\nWatu: ${c.population.toLocaleString()}\nBara: ${c.region}`);
+        }
+        case 'ip': { const {data}=await axios.get('https://api.ipify.org?format=json'); return reply('IP ya server: '+data.ip); }
+        case 'remind': {
+          const mins=parseInt(parts[1])||1; const what=parts.slice(2).join(' ')||'Kikumbusho';
+          await reply('Nitakukumbusha baada ya dakika '+mins);
+          setTimeout(()=>sock.sendMessage(from,{text:'⏰ '+what}), Math.min(mins,60)*60000);
+          return;
+        }
+        case 'note': notes[sender]=args; return reply('Imehifadhiwa');
+        case 'mynote': return reply(notes[sender]||'Huna note, tumia .note ujumbe');
+        case 'poll': return reply('Kura: '+args+'\nJibu NDIO au HAPANA');
+        case 'afk': return reply('Umewekwa AFK: '+(args||'Sipo'));
+        case 'link': return reply('https://wa.me/'+(process.env.PHONE_NUMBER||''));
+
+        // GROUP 95-106
+        case 'tagall': case 'hidetag': {
+          if (!isGroup) return reply('Group tu');
+          const meta=await sock.groupMetadata(from);
+          const mentions=meta.participants.map(p=>p.id);
+          const list=cmd==='tagall'?'\n'+mentions.map(m=>'@'+m.split('@')[0]).join('\n'):'';
+          return sock.sendMessage(from,{text:(args||'Attention wote!')+list,mentions});
+        }
+        case 'antilink': {
+          if (!isGroup) return reply('Group tu');
+          if (args==='on'){antilink.add(from);return reply('Antilink IMEWASHWA');}
+          antilink.delete(from); return reply('Antilink IMEZIMWA');
+        }
+        case 'groupinfo': {
+          const m=await sock.groupMetadata(from);
+          return reply(`Jina: ${m.subject}\nWanachama: ${m.participants.length}\nMaelezo: ${m.desc||'-'}`);
+        }
+        case 'members': { const m=await sock.groupMetadata(from); return reply('Wanachama: '+m.participants.length); }
+        case 'admins': {
+          const m=await sock.groupMetadata(from);
+          const a=m.participants.filter(p=>p.admin).map(p=>'@'+p.id.split('@')[0]);
+          return reply('Admins:\n'+a.join('\n'),{mentions:m.participants.filter(p=>p.admin).map(p=>p.id)});
+        }
+        case 'grouplink': {
+          const code=await sock.groupInviteCode(from);
+          return reply('https://chat.whatsapp.com/'+code);
+        }
+        case 'kick': await sock.groupParticipantsUpdate(from,mentioned,'remove'); return reply('Ametolewa');
+        case 'promote': await sock.groupParticipantsUpdate(from,mentioned,'promote'); return reply('Amekuwa admin');
+        case 'demote': await sock.groupParticipantsUpdate(from,mentioned,'demote'); return reply('Ameondolewa uadmin');
+        case 'addmember': {
+          const num=args.replace(/\D/g,'')+'@s.whatsapp.net';
+          await sock.groupParticipantsUpdate(from,[num],'add'); return reply('Ameongezwa');
+        }
+        case 'setname': await sock.groupUpdateSubject(from,args); return reply('Jina limebadilishwa');
+        case 'setdesc': await sock.groupUpdateDescription(from,args); return reply('Maelezo yamebadilishwa');
+
+        // ZINGINE 107-112
+        case 'me': return reply('Namba yako: '+sender.split('@')[0]);
+        case 'jid': return reply(from);
+        case 'echo': return reply(args);
+        case 'shout': return reply(args.toUpperCase()+'!!!');
+        case 'clap': return reply(args.split(' ').join(' 👏 '));
+        case 'loveletter': return reply(`Mpendwa ${args||'wangu'},\nKila siku nakuwaza. Wewe ni sababu ya tabasamu langu. Nakupenda sana. ❤️`);
+
+        default: return reply('Amri haipo. Andika .menu');
+      }
+    } catch (e) { await reply('Imeshindikana: '+e.message); }
   });
 }
+
+const MENU = `*GHOST-MD - AMRI 112*
+
+*JUMLA:* .ping .alive .hi .menu .owner .runtime .speed .time .date .day .year .botinfo
+*AI/MEDIA:* .ai .imagine .sticker .qr .tts .wallpaper .photo .cat .dog
+*BURUDANI:* .joke .quote .fact .advice .methali .kitendawili .truth .dare .sifa .status .caption .bio .jina .dice .coin .random .pick .rate .love .bible
+*HESABU:* .calc .add .sub .mul .div .sqrt .square .cube .pow .percent .factorial .prime .even .fib .avg .max .min .round .abs .table
+*MANENO:* .upper .lower .reverse .title .count .words .repeat .nospace .vowels .palindrome .acronym .slug .hashtag .mock .leet .binary .base64 .decode64 .password .uuid
+*TAARIFA:* .weather .define .translate .currency .country .ip .remind .note .mynote .poll .afk .link
+*GROUP:* .tagall .hidetag .antilink .groupinfo .members .admins .grouplink .kick .promote .demote .addmember .setname .setdesc
+*ZINGINE:* .me .jid .echo .shout .clap .loveletter
+
+Mfano: .ai habari yako | .weather Mwanza | .calc 50*4`;
 
 startBot();
