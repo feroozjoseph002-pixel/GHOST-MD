@@ -42,7 +42,7 @@ app.get('/', async (req, res) => {
         <input name="phone" placeholder="2557XXXXXXXX" style="padding:10px">
         <button style="padding:10px">Pata pairing code</button>
       </form>
-      <script>setTimeout(() => location.reload(), 15000)</script>
+      <script>setTimeout(() => location.reload(), 10000)</script>
     </body></html>
   `);
 });
@@ -118,8 +118,10 @@ async function handleCommand(m, text) {
 }
 
 async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth');
+  console.log('Naanzisha bot...');
+  const { state, saveCreds } = await useMultiFileAuthState('auth2');
   const { version } = await fetchLatestBaileysVersion();
+  console.log('Baileys version:', version.join('.'));
 
   sock = makeWASocket({
     version,
@@ -134,7 +136,10 @@ async function startBot() {
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) { currentQR = qr; console.log('QR mpya imetengenezwa'); }
-    if (connection) connectionStatus = connection;
+    if (connection) {
+      connectionStatus = connection;
+      console.log('Connection:', connection);
+    }
 
     if (connection === 'open') {
       currentQR = null;
@@ -143,13 +148,14 @@ async function startBot() {
     }
 
     if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      console.log('Connection closed, code:', code);
+      const err = lastDisconnect?.error;
+      const code = err?.output?.statusCode;
+      console.log('Connection closed, code:', code, 'error:', err?.message);
       if (code === DisconnectReason.loggedOut) {
         console.log('Session mfu, naifuta...');
-        fs.rmSync('auth', { recursive: true, force: true });
+        fs.rmSync('auth2', { recursive: true, force: true });
       }
-      setTimeout(startBot, 3000);
+      setTimeout(startBot, 5000);
     }
   });
 
