@@ -3,7 +3,6 @@ const pino = require('pino');
 const axios = require('axios');
 const sharp = require('sharp');
 const crypto = require('crypto');
-const QRCode = require('qrcode');
 const {
   default: makeWASocket, useMultiFileAuthState,
   DisconnectReason, fetchLatestBaileysVersion, downloadMediaMessage
@@ -14,6 +13,8 @@ app.use(express.json());
 const startTime = Date.now();
 let connected = false;
 let currentQR = null;
+let pairingCode = null;
+let globalSock = null;
 const antilink = new Set();
 const notes = {};
 const pick = a => a[Math.floor(Math.random() * a.length)];
@@ -30,13 +31,22 @@ const auth = (req, res, next) => {
   next();
 };
 app.get('/api/status', auth, (req, res) => res.json({
-  connected, settings,
+  connected, settings, pairingCode,
   uptimeMinutes: Math.floor((Date.now() - startTime) / 60000)
 }));
-app.get('/api/qr', auth, async (req, res) => {
-  if (connected) return res.json({ connected: true, qr: null });
-  if (!currentQR) return res.json({ connected: false, qr: null });
-  res.json({ connected: false, qr: await QRCode.toDataURL(currentQR, { width: 400 }) });
+app.get('/api/qr', auth, (req, res) => {
+  if (connected || !currentQR) return res.json({ connected, qr: null });
+  res.json({ connected: false,
+    qr: 'https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=' + encodeURIComponent(currentQR) });
+});
+app.post('/api/pairing', auth, async (req, res) => {
+  try {
+    if (!globalSock) return res.status(400).json({ error: 'Bot bado inawaka, subiri' });
+    if (connected) return res.json({ code: null, error: 'Tayari imeunganika' });
+    pairingCode = await globalSock.requestPairingCode(process.env.PHONE_NUMBER);
+    console.log('PAIRING CODE YAKO:', pairingCode);
+    res.json({ code: pairingCode });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 app.post('/api/settings', auth, (req, res) => {
   const { key, value } = req.body;
@@ -52,12 +62,12 @@ app.get('/', (req, res) => res.send(`<!DOCTYPE html>
 <style>
 body{font-family:Arial;background:#0b141a;color:#e9edef;margin:0;padding:20px}
 h1{color:#25d366}.card{background:#1f2c34;border-radius:12px;padding:16px;margin:12px 0}
-button{border:0;border-radius:20px;padding:8px 18px;font-weight:bold;cursor:pointer}
+button{border:0;border-radius:20px;padding:10px 20px;font-weight:bold;cursor:pointer}
 .on{background:#25d366;color:#000}.off{background:#f15c6d;color:#fff}
 .row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #2a3942}
 input{padding:12px;border-radius:8px;border:0;width:70%}
-pre{white-space:pre-wrap;line-height:1.6}
 #qrimg{background:#fff;padding:10px;border-radius:12px;max-width:320px;width:100%}
+#code{font-size:32px;letter-spacing:4px;color:#25d366;font-weight:bold}
 </style></head><body>
 <h1>👻 GHOST-MD</h1>
 <div class="card" id="login">
@@ -68,25 +78,39 @@ pre{white-space:pre-wrap;line-height:1.6}
 <div id="dash" style="display:none">
 <div class="card"><b>Hali ya bot:</b> <span id="status">...</span><br>
 <b>Imewaka:</b> <span id="uptime">...</span> dakika</div>
-<div class="card" id="qrcard"><h3>Scan QR kuunganisha WhatsApp</h3>
-<p>WhatsApp > Linked devices > Link a device, kisha scan hii:</p>
+<div class="card" id="connectcard">
+<h3>Njia ya 1: Scan QR (computer)</h3>
+<p>WhatsApp > Linked devices > Link a device, scan hii:</p>
 <img id="qrimg" alt="QR inakuja...">
-<p>QR inabadilika kila sekunde 20, scan iliyopo sasa hivi.</p></div>
+<h3>Njia ya 2: Pairing code (simu moja)</h3>
+<button class="on" onclick="pair()">Omba Pairing Code</button>
+<p id="code"></p>
+<p>WhatsApp > Linked devices > Link a device > Link with phone number instead, ingiza code haraka.</p>
+</div>
 <div class="card"><h3>Settings</h3><div id="settings"></div></div>
-<div class="card"><h3>Amri 114</h3><pre id="menu"></pre></div>
+<div class="card"><h3>Amri 114</h3>
+<p>.ping .menu .settings .ai .sticker .imagine .methali .tagall na nyinginezo. Andika .menu WhatsApp kuona zote.</p></div>
 </div>
 <script>
 let pw = localStorage.getItem('pw') || '';
 async function api(path, opts) {
   opts = opts || {}; opts.headers = {'Content-Type':'application/json','x-password':pw};
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error('Password si sahihi');
-  return r.json();
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'Imeshindikana');
+  return d;
 }
 async function login() {
   pw = document.getElementById('pw').value;
   try { await load(); localStorage.setItem('pw', pw); }
   catch(e) { document.getElementById('err').textContent = e.message; }
+}
+async function pair() {
+  document.getElementById('code').textContent = 'Inaomba...';
+  try {
+    const d = await api('/api/pairing', {method:'POST', body:'{}'});
+    document.getElementById('code').textContent = d.code || d.error;
+  } catch(e) { document.getElementById('code').textContent = e.message; }
 }
 async function toggle(key, value) {
   await api('/api/settings', {method:'POST', body: JSON.stringify({key:key, value:value})});
@@ -98,8 +122,8 @@ async function load() {
   document.getElementById('dash').style.display = 'block';
   document.getElementById('status').textContent = d.connected ? 'IMEUNGANIKA ✅' : 'HAIJAUNGANIKA ❌';
   document.getElementById('uptime').textContent = d.uptimeMinutes;
+  document.getElementById('connectcard').style.display = d.connected ? 'none' : 'block';
   const q = await api('/api/qr');
-  document.getElementById('qrcard').style.display = q.connected ? 'none' : 'block';
   if (q.qr) document.getElementById('qrimg').src = q.qr;
   let html = '';
   for (const k in d.settings) {
@@ -109,8 +133,6 @@ async function load() {
       (v?'ON':'OFF') + '</button></div>';
   }
   document.getElementById('settings').innerHTML = html;
-  document.getElementById('menu').textContent =
-    '.ping .menu .settings .ai .sticker .imagine .methali .tagall na nyinginezo, andika .menu WhatsApp kuona zote 114';
 }
 if (pw) load().catch(function(){});
 setInterval(function(){ if (pw) load().catch(function(){}); }, 5000);
@@ -145,6 +167,7 @@ async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth');
   const { version } = await fetchLatestBaileysVersion();
   const sock = makeWASocket({ version, auth: state, logger: pino({ level: 'silent' }), printQRInTerminal: false });
+  globalSock = sock;
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -161,7 +184,7 @@ async function startBot() {
   });
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-    if (qr) { currentQR = qr; console.log('QR MPYA IMEKUJA KWENYE WEBSITE'); }
+    if (qr) { currentQR = qr; console.log('QR MPYA KWENYE WEBSITE'); }
     if (connection === 'open') { connected = true; currentQR = null; console.log('BOT IMEUNGANIKA NA WHATSAPP'); }
     if (connection === 'close') {
       connected = false;
@@ -224,7 +247,7 @@ async function startBot() {
         case 'date': return reply(new Date().toLocaleDateString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
         case 'day': return reply(new Date().toLocaleDateString('sw-TZ',{weekday:'long',timeZone:'Africa/Dar_es_Salaam'}));
         case 'year': return reply(new Date().getFullYear());
-        case 'botinfo': return reply('GHOST-MD | Amri 114 | Self-mode + Website + QR ON');
+        case 'botinfo': return reply('GHOST-MD | Amri 114 | Self-mode + Website + QR + Pairing ON');
 
         case 'ai': case 'gpt': case 'ask': {
           if (!settings.ai) return reply('AI imezimwa na owner');
