@@ -9,24 +9,97 @@ const {
 } = require('@whiskeysockets/baileys');
 
 const app = express();
-app.get('/', (req, res) => res.send('GHOST-MD iko hai'));
-app.listen(process.env.PORT || 3000);
-
+app.use(express.json());
 const startTime = Date.now();
+let connected = false;
 const antilink = new Set();
 const notes = {};
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
 const settings = {
-  autoview: true,
-  autolike: true,
-  welcome: true,
-  goodbye: true,
-  ai: true,
-  sticker: true,
-  group: true
+  autoview: true, autolike: true, welcome: true,
+  goodbye: true, ai: true, sticker: true, group: true
 };
+
+const auth = (req, res, next) => {
+  if (req.headers['x-password'] !== (process.env.DASHBOARD_PASSWORD || 'ghost123'))
+    return res.status(401).json({ error: 'Password si sahihi' });
+  next();
+};
+app.get('/api/status', auth, (req, res) => res.json({
+  connected, settings,
+  uptimeMinutes: Math.floor((Date.now() - startTime) / 60000)
+}));
+app.post('/api/settings', auth, (req, res) => {
+  const { key, value } = req.body;
+  if (!(key in settings)) return res.status(400).json({ error: 'Setting haipo' });
+  settings[key] = !!value;
+  res.json({ ok: true, settings });
+});
+
+app.get('/', (req, res) => res.send(`<!DOCTYPE html>
+<html lang="sw"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GHOST-MD Dashboard</title>
+<style>
+body{font-family:Arial;background:#0b141a;color:#e9edef;margin:0;padding:20px}
+h1{color:#25d366}.card{background:#1f2c34;border-radius:12px;padding:16px;margin:12px 0}
+button{border:0;border-radius:20px;padding:8px 18px;font-weight:bold;cursor:pointer}
+.on{background:#25d366;color:#000}.off{background:#f15c6d;color:#fff}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #2a3942}
+input{padding:12px;border-radius:8px;border:0;width:70%}
+pre{white-space:pre-wrap;line-height:1.6}
+</style></head><body>
+<h1>👻 GHOST-MD</h1>
+<div class="card" id="login">
+<p>Ingiza password yako:</p>
+<input type="password" id="pw" placeholder="Password">
+<button class="on" onclick="login()">Ingia</button>
+<p id="err" style="color:#f15c6d"></p></div>
+<div id="dash" style="display:none">
+<div class="card"><b>Hali ya bot:</b> <span id="status">...</span><br>
+<b>Imewaka:</b> <span id="uptime">...</span> dakika</div>
+<div class="card"><h3>Settings</h3><div id="settings"></div></div>
+<div class="card"><h3>Amri 114</h3><pre id="menu"></pre></div>
+</div>
+<script>
+let pw = localStorage.getItem('pw') || '';
+async function api(path, opts) {
+  opts = opts || {}; opts.headers = {'Content-Type':'application/json','x-password':pw};
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error('Password si sahihi');
+  return r.json();
+}
+async function login() {
+  pw = document.getElementById('pw').value;
+  try { await load(); localStorage.setItem('pw', pw); }
+  catch(e) { document.getElementById('err').textContent = e.message; }
+}
+async function toggle(key, value) {
+  await api('/api/settings', {method:'POST', body: JSON.stringify({key:key, value:value})});
+  load();
+}
+async function load() {
+  const d = await api('/api/status');
+  document.getElementById('login').style.display = 'none';
+  document.getElementById('dash').style.display = 'block';
+  document.getElementById('status').textContent = d.connected ? 'IMEUNGANIKA ✅' : 'HAIJAUNGANIKA ❌';
+  document.getElementById('uptime').textContent = d.uptimeMinutes;
+  let html = '';
+  for (const k in d.settings) {
+    const v = d.settings[k];
+    html += '<div class="row"><span>' + k + '</span>' +
+      '<button class="' + (v?'on':'off') + '" onclick="toggle(\\'' + k + '\\',' + (!v) + ')">' +
+      (v?'ON':'OFF') + '</button></div>';
+  }
+  document.getElementById('settings').innerHTML = html;
+  document.getElementById('menu').textContent = MENU_TEXT;
+}
+const MENU_TEXT = ${JSON.stringify('')};
+if (pw) load().catch(function(){});
+setInterval(function(){ if (pw) load().catch(function(){}); }, 10000);
+</script></body></html>`));
 
 const METHALI = ['Haraka haraka haina baraka','Pole pole ndio mwendo','Mtaka cha mvunguni sharti ainame','Asiyesikia la mkuu huvunjika guu','Mchagua jembe si mkulima','Bandu bandu humaliza gogo','Haba na haba hujaza kibaba','Maji yakimwagika hayazoleki','Samaki mkunje angali mbichi','Penye nia pana njia'];
 const VITENDAWILI = ['Nyumba yangu haina mlango? Jibu: Yai','Nina miguu minne lakini sitembi? Jibu: Meza','Kinakimbia bila miguu? Jibu: Maji','Mama anazaa, watoto wanacheza? Jibu: Mtende na tende','Kitu gani huwezi kukishika? Jibu: Kivuli'];
@@ -37,6 +110,21 @@ const MAJINA = ['Simba','Chui','Tembo','Nyota','Mwezi','Jua','Bahari','Mlima','R
 const STATUS = ['Kimya changu si udhaifu','Nafanya kazi kimya, mafanikio yapige kelele','Mungu mbele, mengine baadaye','Sishindani na mtu, nashindana na jana yangu','Pole pole tutafika'];
 const CAPTION = ['Siku nyingine, baraka nyingine','Furaha ni chaguo','Mungu ni mwema kila wakati','Tunapanda, hatushuki'];
 const BIO = ['Mtu wa Mungu | Mpenda amani','Natafuta mafanikio, si kelele','GHOST-MD user','Kuishi ni kupambana'];
+
+const MENU = `*GHOST-MD - AMRI 114*
+.settings - Kuona mipangilio
+.set autolike off - Kuzima kitu
+
+*JUMLA:* .ping .alive .hi .menu .owner .runtime .speed .time .date .day .year .botinfo
+*AI/MEDIA:* .ai .imagine .sticker .qr .tts .wallpaper .photo .cat .dog
+*BURUDANI:* .joke .quote .fact .advice .methali .kitendawili .truth .dare .sifa .status .caption .bio .jina .dice .coin .random .pick .rate .love .bible
+*HESABU:* .calc .add .sub .mul .div .sqrt .square .cube .pow .percent .factorial .prime .even .fib .avg .max .min .round .abs .table
+*MANENO:* .upper .lower .reverse .title .count .words .repeat .nospace .vowels .palindrome .acronym .slug .hashtag .mock .leet .binary .base64 .decode64 .password .uuid
+*TAARIFA:* .weather .define .translate .currency .country .ip .remind .note .mynote .poll .afk .link
+*GROUP:* .tagall .hidetag .antilink .groupinfo .members .admins .grouplink .kick .promote .demote .addmember .setname .setdesc
+*ZINGINE:* .me .jid .echo .shout .clap .loveletter`;
+
+app.listen(process.env.PORT || 3000);
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth');
@@ -59,15 +147,17 @@ async function startBot() {
           if (settings.autolike) await sock.sendMessage('status@broadcast',
             { react: { text: '❤️', key: m.key } },
             { statusJidList: [m.key.participant] });
-          console.log('Status:', m.key.participant);
         } catch (e) { console.log('Status:', e.message); }
       }
     }
   });
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    if (connection === 'open') console.log('BOT IMEUNGANIKA NA WHATSAPP');
-    if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) startBot();
+    if (connection === 'open') { connected = true; console.log('BOT IMEUNGANIKA NA WHATSAPP'); }
+    if (connection === 'close') {
+      connected = false;
+      if (lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) startBot();
+    }
   });
   sock.ev.on('group-participants.update', async ({ id, participants, action }) => {
     if (action === 'add' && settings.welcome) for (const p of participants)
@@ -104,7 +194,7 @@ async function startBot() {
         case 'settings': return reply(
           '*SETTINGS ZA GHOST-MD*\n\n' +
           Object.entries(settings).map(([k,v]) => `${k}: ${v ? 'ON ✅' : 'OFF ❌'}`).join('\n') +
-          '\n\nKubadili: .set autolike off');
+          '\n\nKubadili: .set autolike off au tumia website');
         case 'set': {
           if (!isOwner) return reply('Owner tu anaweza kubadili settings');
           const [key, val] = args.toLowerCase().split(' ');
@@ -124,7 +214,7 @@ async function startBot() {
         case 'date': return reply(new Date().toLocaleDateString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
         case 'day': return reply(new Date().toLocaleDateString('sw-TZ',{weekday:'long',timeZone:'Africa/Dar_es_Salaam'}));
         case 'year': return reply(new Date().getFullYear());
-        case 'botinfo': return reply('GHOST-MD | Amri 114 | Self-mode ON');
+        case 'botinfo': return reply('GHOST-MD | Amri 114 | Self-mode + Website ON');
 
         case 'ai': case 'gpt': case 'ask': {
           if (!settings.ai) return reply('AI imezimwa na owner');
@@ -312,18 +402,5 @@ async function startBot() {
     } catch (e) { await reply('Imeshindikana: '+e.message); }
   });
 }
-
-const MENU = `*GHOST-MD - AMRI 114*
-.settings - Kuona mipangilio
-.set autolike off - Kuzima kitu
-
-*JUMLA:* .ping .alive .hi .menu .owner .runtime .speed .time .date .day .year .botinfo
-*AI/MEDIA:* .ai .imagine .sticker .qr .tts .wallpaper .photo .cat .dog
-*BURUDANI:* .joke .quote .fact .advice .methali .kitendawili .truth .dare .sifa .status .caption .bio .jina .dice .coin .random .pick .rate .love .bible
-*HESABU:* .calc .add .sub .mul .div .sqrt .square .cube .pow .percent .factorial .prime .even .fib .avg .max .min .round .abs .table
-*MANENO:* .upper .lower .reverse .title .count .words .repeat .nospace .vowels .palindrome .acronym .slug .hashtag .mock .leet .binary .base64 .decode64 .password .uuid
-*TAARIFA:* .weather .define .translate .currency .country .ip .remind .note .mynote .poll .afk .link
-*GROUP:* .tagall .hidetag .antilink .groupinfo .members .admins .grouplink .kick .promote .demote .addmember .setname .setdesc
-*ZINGINE:* .me .jid .echo .shout .clap .loveletter`;
 
 startBot();
