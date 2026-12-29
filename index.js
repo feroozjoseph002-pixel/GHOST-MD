@@ -345,8 +345,7 @@ async function startBot() {
           const m = await sock.groupMetadata(from);
           return reply('Wanachama: ' + m.participants.length);
         }
-        case 'menu': case 'help': return reply(MENU);
-        case 'methali': return reply(pick(METHALI));
+case 'menu': case 'help': return sock.sendMessage(from, { image: { url: 'https://raw.githubusercontent.com/feroozjoseph002-pixel/GHOST-MD/main/e4024f2c-a7b4-471f-be84-da712fdb736f.jpg' }, caption: MENU }, { quoted: msg });        case 'methali': return reply(pick(METHALI));
         case 'min': return reply(Math.min(...nums));
         case 'mock': return reply(args.split('').map((c, i) => i % 2 ? c.toUpperCase() : c.toLowerCase()).join(''));
         case 'mul': return reply(nums.reduce((a, b) => a * b, 1));
