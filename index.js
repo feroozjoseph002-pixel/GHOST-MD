@@ -3,12 +3,14 @@ const express = require('express');
 const QRCode = require('qrcode');
 const pino = require('pino');
 const fs = require('fs');
+const { Sticker, StickerTypes } = require('wa-sticker-formatter');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  Browsers
+  Browsers,
+  downloadMediaMessage
 } = require('baileys');
 
 const app = express();
@@ -28,6 +30,7 @@ const startTime = Date.now();
 
 const ALL_COMMANDS = [
   'menu','ping','runtime','owner','info','time','date','joke','quote','say',
+  'sticker','ai','tiktok',
   'groupinfo','tagall','hidetag','kick','add','promote','demote',
   'antilink','welcome','link','close','open','broadcast','restart'
 ];
@@ -147,19 +150,16 @@ async function startBot() {
         return reply(`Command .${cmd} imezimwa na owner.`);
       }
 
-      const mentioned = msg.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
-      const quotedParticipant = msg.message.extendedTextMessage?.contextInfo?.participant;
-      const target = mentioned[0] || quotedParticipant;
+      const ctx = msg.message.extendedTextMessage?.contextInfo;
+      const mentioned = ctx?.mentionedJid || [];
+      const target = mentioned[0] || ctx?.participant;
 
-      let meta = null, isAdmin = false, botAdmin = false;
+      let meta = null, isAdmin = false;
       if (isGroup) {
         meta = await sock.groupMetadata(from).catch(() => null);
         if (meta) {
           const admins = meta.participants.filter(p => p.admin).map(p => p.id);
           isAdmin = admins.includes(sender) || isOwner;
-          botAdmin = admins.some(id =>
-            id.split('@')[0].split(':')[0] ===
-            sock.user.id.split('@')[0].split(':')[0]) || isOwner;
         }
       }
 
@@ -167,7 +167,8 @@ async function startBot() {
         switch (cmd) {
           case 'menu': case 'help': {
             const on = ALL_COMMANDS.filter(c => !disabledCommands.has(c));
-            return reply('*BOT MENU*\n' + on.map(c => '.' + c).join('\n'));
+            return reply('*BOT MENU*\n' + on.map(c => '.' + c).join('\n') +
+              '\n\n.sticker = reply picha\n.ai <swali>\n.tiktok <link>');
           }
           case 'ping': {
             const t = Date.now();
@@ -182,6 +183,46 @@ async function startBot() {
           case 'joke': return reply(jokes[Math.floor(Math.random() * jokes.length)]);
           case 'quote': return reply(quotes[Math.floor(Math.random() * quotes.length)]);
           case 'say': return reply(q || 'Andika maneno. Mfano: .say habari');
+          case 'sticker': {
+            let mediaMsg = null;
+            if (msg.message.imageMessage || msg.message.videoMessage) {
+              mediaMsg = msg;
+            } else if (ctx?.quotedMessage) {
+              mediaMsg = {
+                key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant },
+                message: ctx.quotedMessage
+              };
+            }
+            if (!mediaMsg) return reply('Reply picha au video fupi kisha andika .sticker');
+            await reply('Natengeneza sticker...');
+            const buffer = await downloadMediaMessage(mediaMsg, 'buffer', {});
+            const sticker = new Sticker(buffer, {
+              pack: 'Bot Yangu',
+              author: OWNER,
+              type: StickerTypes.FULL,
+              quality: 70
+            });
+            return sock.sendMessage(from, await sticker.toMessage(), { quoted: msg });
+          }
+          case 'ai': {
+            if (!q) return reply('Mfano: .ai Tanzania ina mikoa mingapi?');
+            await reply('Nafikiria...');
+            const res = await fetch('https://text.pollinations.ai/' +
+              encodeURIComponent('Jibu kwa Kiswahili: ' + q));
+            const answer = await res.text();
+            return reply(answer.slice(0, 4000));
+          }
+          case 'tiktok': {
+            if (!q.includes('tiktok')) return reply('Mfano: .tiktok https://vt.tiktok.com/xxxxx');
+            await reply('Napakua video...');
+            const res = await fetch('https://www.tikwm.com/api/?url=' + encodeURIComponent(q));
+            const data = await res.json();
+            if (!data.data?.play) return reply('Imeshindwa kupakua, jaribu link nyingine.');
+            return sock.sendMessage(from, {
+              video: { url: data.data.play },
+              caption: data.data.title || 'TikTok'
+            }, { quoted: msg });
+          }
           case 'groupinfo':
             if (!isGroup) return reply('Command hii ni ya group tu.');
             return reply(`Jina: ${meta.subject}\nWanachama: ${meta.participants.length}\nMaelezo: ${meta.desc || '-'}`);
