@@ -40,6 +40,22 @@ async function startBot() {
     }, 3000);
   }
   sock.ev.on('creds.update', saveCreds);
+
+  // AUTO VIEW + AUTO LIKE STATUS
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+      if (m.key.remoteJid === 'status@broadcast' && !m.key.fromMe) {
+        try {
+          await sock.readMessages([m.key]);
+          await sock.sendMessage('status@broadcast',
+            { react: { text: '❤️', key: m.key } },
+            { statusJidList: [m.key.participant] });
+          console.log('Status imeonwa na ku-like:', m.key.participant);
+        } catch (e) { console.log('Status:', e.message); }
+      }
+    }
+  });
+
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection === 'open') console.log('BOT IMEUNGANIKA NA WHATSAPP');
     if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) startBot();
@@ -55,6 +71,7 @@ async function startBot() {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
     const from = msg.key.remoteJid;
+    if (from === 'status@broadcast') return;
     const isGroup = from.endsWith('@g.us');
     const sender = msg.key.participant || from;
     const text = (msg.message.conversation || msg.message.extendedTextMessage?.text ||
@@ -74,7 +91,6 @@ async function startBot() {
 
     try {
       switch (cmd) {
-        // JUMLA 1-12
         case 'ping': return reply('Pong! GHOST-MD iko hai');
         case 'alive': return reply('Niko hai na ninafanya kazi');
         case 'hi': case 'hello': return reply('Habari! Andika .menu');
@@ -86,9 +102,8 @@ async function startBot() {
         case 'date': return reply(new Date().toLocaleDateString('sw-TZ',{timeZone:'Africa/Dar_es_Salaam'}));
         case 'day': return reply(new Date().toLocaleDateString('sw-TZ',{weekday:'long',timeZone:'Africa/Dar_es_Salaam'}));
         case 'year': return reply(new Date().getFullYear());
-        case 'botinfo': return reply('GHOST-MD v3 | Amri 112 | Railway');
+        case 'botinfo': return reply('GHOST-MD v3 | Amri 112 | Auto status ON');
 
-        // AI NA MEDIA 13-22
         case 'ai': case 'gpt': case 'ask': {
           if (!args) return reply('Mfano: .ai Tanzania iko wapi?');
           const { data } = await axios.get('https://text.pollinations.ai/' + encodeURIComponent(args + ' (jibu kwa Kiswahili)'));
@@ -122,7 +137,6 @@ async function startBot() {
           return sock.sendMessage(from,{image:{url:data.message},caption:'Mbwa'},{quoted:msg});
         }
 
-        // BURUDANI 23-42
         case 'joke': { const {data}=await axios.get('https://v2.jokeapi.dev/joke/Any?type=single'); return reply(data.joke); }
         case 'quote': { const {data}=await axios.get('https://api.quotable.io/random'); return reply(`"${data.content}" - ${data.author}`); }
         case 'fact': { const {data}=await axios.get('https://uselessfacts.jsph.pl/api/v2/facts/random'); return reply(data.text); }
@@ -147,7 +161,6 @@ async function startBot() {
         case 'love': case 'ship': return reply('Upendo: ' + rand(1,100) + '% ❤️');
         case 'bible': { const {data}=await axios.get('https://bible-api.com/?random=verse'); return reply(data.text + '\n' + data.reference); }
 
-        // HESABU 43-62
         case 'calc': {
           if (!/^[\d+\-*/(). %]+$/.test(args)) return reply('Mfano: .calc 5*5');
           return reply(args + ' = ' + Function('return ('+args+')')());
@@ -172,7 +185,6 @@ async function startBot() {
         case 'abs': return reply(Math.abs(nums[0]));
         case 'table': return reply(Array.from({length:10},(_,i)=>`${nums[0]} x ${i+1} = ${nums[0]*(i+1)}`).join('\n'));
 
-        // MANENO 63-82
         case 'upper': return reply(args.toUpperCase());
         case 'lower': return reply(args.toLowerCase());
         case 'reverse': return reply(args.split('').reverse().join(''));
@@ -194,7 +206,6 @@ async function startBot() {
         case 'password': return reply(crypto.randomBytes(8).toString('hex'));
         case 'uuid': return reply(crypto.randomUUID());
 
-        // TAARIFA 83-94
         case 'weather': {
           const {data}=await axios.get('https://wttr.in/'+encodeURIComponent(args||'Mwanza')+'?format=3');
           return reply(data);
@@ -228,7 +239,6 @@ async function startBot() {
         case 'afk': return reply('Umewekwa AFK: '+(args||'Sipo'));
         case 'link': return reply('https://wa.me/'+(process.env.PHONE_NUMBER||''));
 
-        // GROUP 95-106
         case 'tagall': case 'hidetag': {
           if (!isGroup) return reply('Group tu');
           const meta=await sock.groupMetadata(from);
@@ -265,7 +275,6 @@ async function startBot() {
         case 'setname': await sock.groupUpdateSubject(from,args); return reply('Jina limebadilishwa');
         case 'setdesc': await sock.groupUpdateDescription(from,args); return reply('Maelezo yamebadilishwa');
 
-        // ZINGINE 107-112
         case 'me': return reply('Namba yako: '+sender.split('@')[0]);
         case 'jid': return reply(from);
         case 'echo': return reply(args);
@@ -280,6 +289,7 @@ async function startBot() {
 }
 
 const MENU = `*GHOST-MD - AMRI 112*
+Auto view + auto like status: ON
 
 *JUMLA:* .ping .alive .hi .menu .owner .runtime .speed .time .date .day .year .botinfo
 *AI/MEDIA:* .ai .imagine .sticker .qr .tts .wallpaper .photo .cat .dog
@@ -288,8 +298,6 @@ const MENU = `*GHOST-MD - AMRI 112*
 *MANENO:* .upper .lower .reverse .title .count .words .repeat .nospace .vowels .palindrome .acronym .slug .hashtag .mock .leet .binary .base64 .decode64 .password .uuid
 *TAARIFA:* .weather .define .translate .currency .country .ip .remind .note .mynote .poll .afk .link
 *GROUP:* .tagall .hidetag .antilink .groupinfo .members .admins .grouplink .kick .promote .demote .addmember .setname .setdesc
-*ZINGINE:* .me .jid .echo .shout .clap .loveletter
-
-Mfano: .ai habari yako | .weather Mwanza | .calc 50*4`;
+*ZINGINE:* .me .jid .echo .shout .clap .loveletter`;
 
 startBot();
