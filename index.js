@@ -23,6 +23,8 @@ let qrImage = null;
 let pairingCode = null;
 let status = 'starting';
 let lastError = '';
+let autoViewStatus = true;
+let autoLikeStatus = true;
 const antilinkGroups = new Set();
 const welcomeGroups = new Set();
 const disabledCommands = new Set();
@@ -30,7 +32,7 @@ const startTime = Date.now();
 
 const ALL_COMMANDS = [
   'menu','ping','runtime','owner','info','time','date','joke','quote','say',
-  'sticker','ai','tiktok',
+  'sticker','ai','tiktok','autoview','autolike',
   'groupinfo','tagall','hidetag','kick','add','promote','demote',
   'antilink','welcome','link','close','open','broadcast','restart'
 ];
@@ -117,7 +119,28 @@ async function startBot() {
       const msg = messages[0];
       if (!msg.message) return;
       const from = msg.key.remoteJid;
-      if (from === 'status@broadcast') return;
+
+      if (from === 'status@broadcast') {
+        if (msg.key.fromMe) return;
+        const author = msg.key.participant;
+        console.log('Status kutoka:', author);
+        try {
+          if (autoViewStatus && !disabledCommands.has('autoview')) {
+            await sock.readMessages([msg.key]);
+            console.log('Status imeangaliwa:', author);
+          }
+          if (autoLikeStatus && !disabledCommands.has('autolike')) {
+            await sock.sendMessage('status@broadcast', {
+              react: { text: '❤️', key: msg.key }
+            }, { statusJidList: [author] });
+            console.log('Status imelike-iwa:', author);
+          }
+        } catch (e) {
+          console.error('Status error:', e.message);
+        }
+        return;
+      }
+
       const sender = msg.key.participant || from;
       const senderNum = sender.split('@')[0].split(':')[0];
       const isOwner = msg.key.fromMe || senderNum === OWNER;
@@ -168,7 +191,9 @@ async function startBot() {
           case 'menu': case 'help': {
             const on = ALL_COMMANDS.filter(c => !disabledCommands.has(c));
             return reply('*BOT MENU*\n' + on.map(c => '.' + c).join('\n') +
-              '\n\n.sticker = reply picha\n.ai <swali>\n.tiktok <link>');
+              '\n\n.sticker = reply picha\n.ai <swali>\n.tiktok <link>' +
+              `\nAuto view status: ${autoViewStatus ? 'ON' : 'OFF'}` +
+              `\nAuto like status: ${autoLikeStatus ? 'ON' : 'OFF'}`);
           }
           case 'ping': {
             const t = Date.now();
@@ -177,12 +202,22 @@ async function startBot() {
           }
           case 'runtime': return reply('Bot imewaka kwa: ' + runtime());
           case 'owner': return reply('Owner: wa.me/' + OWNER);
-          case 'info': return reply(`Status: ${status}\nRuntime: ${runtime()}\nPrefix: ${PREFIX}`);
+          case 'info': return reply(`Status: ${status}\nRuntime: ${runtime()}\nAuto view: ${autoViewStatus ? 'ON' : 'OFF'}\nAuto like: ${autoLikeStatus ? 'ON' : 'OFF'}`);
           case 'time': return reply(new Date().toLocaleTimeString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam' }));
           case 'date': return reply(new Date().toLocaleDateString('sw-TZ', { timeZone: 'Africa/Dar_es_Salaam', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
           case 'joke': return reply(jokes[Math.floor(Math.random() * jokes.length)]);
           case 'quote': return reply(quotes[Math.floor(Math.random() * quotes.length)]);
           case 'say': return reply(q || 'Andika maneno. Mfano: .say habari');
+          case 'autoview':
+            if (!isOwner) return reply('Owner tu.');
+            if (q === 'on') { autoViewStatus = true; return reply('Auto view status: ON'); }
+            if (q === 'off') { autoViewStatus = false; return reply('Auto view status: OFF'); }
+            return reply('Tumia .autoview on au .autoview off');
+          case 'autolike':
+            if (!isOwner) return reply('Owner tu.');
+            if (q === 'on') { autoLikeStatus = true; return reply('Auto like status: ON'); }
+            if (q === 'off') { autoLikeStatus = false; return reply('Auto like status: OFF'); }
+            return reply('Tumia .autolike on au .autolike off');
           case 'sticker': {
             let mediaMsg = null;
             if (msg.message.imageMessage || msg.message.videoMessage) {
@@ -316,6 +351,8 @@ app.get('/', (req, res) => {
       <h2>WhatsApp Bot</h2>
       <p>Status: <b>${status}</b></p>
       <p>Runtime: ${runtime()}</p>
+      <p>Auto view status: <b>${autoViewStatus ? 'ON' : 'OFF'}</b></p>
+      <p>Auto like status: <b>${autoLikeStatus ? 'ON' : 'OFF'}</b></p>
       <p style="color:red">${lastError}</p>
       ${pairingCode ? `<h1>${pairingCode}</h1>` : ''}
       ${qrImage ? `<img src="${qrImage}" width="280">` : ''}
